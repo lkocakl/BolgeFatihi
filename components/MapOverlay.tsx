@@ -1,9 +1,9 @@
-import React, { memo, useEffect, useRef } from 'react';
+import React, { memo, useEffect, useRef, useMemo } from 'react';
 import { Polyline, Polygon, Marker } from 'react-native-maps';
-import { Coordinate } from '../utils';
+import { Coordinate, calculateDistance } from '../utils';
 import { ConqueredRoute } from '../hooks/useRouteFetcher';
-import { COLORS } from '../constants/theme';
-import { Platform, Animated } from 'react-native';
+import { COLORS, SHADOWS, FONT_SIZES } from '../constants/theme';
+import { Platform, Animated, View, Text, StyleSheet } from 'react-native';
 
 interface MapOverlayProps {
     routeCoordinates: Coordinate[];
@@ -13,12 +13,13 @@ interface MapOverlayProps {
     handleRoutePress: (route: ConqueredRoute) => void;
     getRouteMidpoint: (coords: Coordinate[]) => Coordinate;
     userActiveColor?: string;
+    shouldCluster: boolean; // [YENİ] Kümeleme aktif mi?
 }
 
-// [YENİ] Animasyonlu Polygon oluştur
+// Animasyonlu Polygon
 const AnimatedPolygon = Animated.createAnimatedComponent(Polygon);
 
-// [YENİ] Tekil Bölge Bileşeni (Animasyon için ayrıldı)
+// Tekil Bölge Bileşeni
 const RegionPolygon = memo(({
     route,
     isOwner,
@@ -34,29 +35,24 @@ const RegionPolygon = memo(({
     handlePress: (route: ConqueredRoute) => void,
     midPoint: Coordinate
 }) => {
-    // Animasyon değeri (0 -> 1)
     const fadeAnim = useRef(new Animated.Value(0)).current;
 
     useEffect(() => {
-        // Bileşen ekrana geldiğinde animasyonu başlat
         Animated.timing(fadeAnim, {
             toValue: 1,
-            duration: 1000, // 1 saniyede belirsin
-            useNativeDriver: false // Renk interpolasyonu için false olmalı
+            duration: 1000,
+            useNativeDriver: false
         }).start();
     }, []);
 
-    // Hedef Renkler (Görünür hali)
     const targetFillColor = isSelected
-        ? 'rgba(255, 255, 0, 0.4)' // Seçili ise Sarı
-        : (isOwner ? (userActiveColor + '40') : 'rgba(255, 0, 0, 0.2)'); // Kırmızımsı (Rakip)
+        ? 'rgba(255, 255, 0, 0.4)'
+        : (isOwner ? (userActiveColor + '40') : 'rgba(255, 0, 0, 0.2)');
 
-    // Başlangıç Renkleri (Tamamen saydam hali)
     const startFillColor = isSelected
         ? 'rgba(255, 255, 0, 0)'
         : (isOwner ? (userActiveColor + '00') : 'rgba(255, 0, 0, 0)');
 
-    // Renk geçişi interpolasyonu
     const animatedFillColor = fadeAnim.interpolate({
         inputRange: [0, 1],
         outputRange: [startFillColor, targetFillColor]
@@ -72,7 +68,7 @@ const RegionPolygon = memo(({
                 coordinates={route.coords}
                 strokeWidth={isSelected ? 3 : 1}
                 strokeColor={strokeColor}
-                fillColor={animatedFillColor} // Animasyonlu renk
+                fillColor={animatedFillColor}
                 tappable={true}
                 onPress={() => handlePress(route)}
                 zIndex={isSelected ? 2 : 1}
@@ -95,7 +91,61 @@ const RegionPolygon = memo(({
     );
 });
 
-// 1. KATMAN: Fethedilmiş Bölgeler (Statik)
+// [YENİ] Kümeleme (Cluster) Katmanı
+const ClustersLayer = memo(({
+    visibleRoutes,
+    getRouteMidpoint
+}: {
+    visibleRoutes: ConqueredRoute[],
+    getRouteMidpoint: (coords: Coordinate[]) => Coordinate
+}) => {
+
+    // Basit Kümeleme Algoritması
+    const clusters = useMemo(() => {
+        const result: Array<{ id: string, coord: Coordinate, count: number }> = [];
+        const THRESHOLD_KM = 0.5; // 500 metre içindekileri birleştir
+
+        visibleRoutes.forEach(route => {
+            const mid = getRouteMidpoint(route.coords);
+            let added = false;
+
+            // Mevcut kümelere yakın mı?
+            for (let cluster of result) {
+                const dist = calculateDistance(mid.latitude, mid.longitude, cluster.coord.latitude, cluster.coord.longitude);
+                if (dist < THRESHOLD_KM) {
+                    cluster.count += 1;
+                    // Ağırlık merkezi güncellemesi (basitçe ilk noktada kalsın veya ortalaması alınabilir)
+                    added = true;
+                    break;
+                }
+            }
+
+            if (!added) {
+                result.push({ id: route.id, coord: mid, count: 1 });
+            }
+        });
+
+        return result;
+    }, [visibleRoutes]);
+
+    return (
+        <>
+            {clusters.map(cluster => (
+                <Marker
+                    key={`cluster-${cluster.id}`}
+                    coordinate={cluster.coord}
+                    anchor={{ x: 0.5, y: 0.5 }}
+                >
+                    <View style={styles.clusterContainer}>
+                        <Text style={styles.clusterText}>{cluster.count}</Text>
+                    </View>
+                </Marker>
+            ))}
+        </>
+    );
+});
+
+// 1. KATMAN: Fethedilmiş Bölgeler (Poligonlar)
 const ConqueredRegionsLayer = memo(({
     visibleRoutes,
     userId,
@@ -103,7 +153,7 @@ const ConqueredRegionsLayer = memo(({
     handleRoutePress,
     getRouteMidpoint,
     userActiveColor
-}: Omit<MapOverlayProps, 'routeCoordinates'>) => {
+}: Omit<MapOverlayProps, 'routeCoordinates' | 'shouldCluster'>) => {
 
     return (
         <>
@@ -134,7 +184,7 @@ const ConqueredRegionsLayer = memo(({
     );
 });
 
-// 2. KATMAN: Aktif Rota (Dinamik)
+// 2. KATMAN: Aktif Rota (Çizgi)
 const ActiveRouteLayer = memo(({
     routeCoordinates,
     userActiveColor
@@ -164,18 +214,27 @@ const MapOverlay = ({
     selectedRoute,
     handleRoutePress,
     getRouteMidpoint,
-    userActiveColor = COLORS.primary
+    userActiveColor = COLORS.primary,
+    shouldCluster // [YENİ]
 }: MapOverlayProps) => {
     return (
         <>
-            <ConqueredRegionsLayer
-                visibleRoutes={visibleRoutes}
-                userId={userId}
-                selectedRoute={selectedRoute}
-                handleRoutePress={handleRoutePress}
-                getRouteMidpoint={getRouteMidpoint}
-                userActiveColor={userActiveColor}
-            />
+            {/* Eğer kümeleme aktifse ClusterLayer, değilse Poligonlar görünür */}
+            {shouldCluster ? (
+                <ClustersLayer
+                    visibleRoutes={visibleRoutes}
+                    getRouteMidpoint={getRouteMidpoint}
+                />
+            ) : (
+                <ConqueredRegionsLayer
+                    visibleRoutes={visibleRoutes}
+                    userId={userId}
+                    selectedRoute={selectedRoute}
+                    handleRoutePress={handleRoutePress}
+                    getRouteMidpoint={getRouteMidpoint}
+                    userActiveColor={userActiveColor}
+                />
+            )}
 
             <ActiveRouteLayer
                 routeCoordinates={routeCoordinates}
@@ -184,5 +243,24 @@ const MapOverlay = ({
         </>
     );
 };
+
+const styles = StyleSheet.create({
+    clusterContainer: {
+        backgroundColor: COLORS.primary,
+        borderRadius: 20,
+        width: 40,
+        height: 40,
+        justifyContent: 'center',
+        alignItems: 'center',
+        borderWidth: 2,
+        borderColor: 'white',
+        ...SHADOWS.medium
+    },
+    clusterText: {
+        color: 'white',
+        fontWeight: 'bold',
+        fontSize: FONT_SIZES.m
+    }
+});
 
 export default memo(MapOverlay);

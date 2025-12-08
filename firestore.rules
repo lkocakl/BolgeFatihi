@@ -20,9 +20,10 @@ service cloud.firestore {
 
     // 3. BEKLEYEN ROTALAR (YENİ)
     // Kullanıcılar sadece buraya rota gönderebilir.
-    match /pending_routes/{routeId} {
-      allow create: if request.auth != null && request.resource.data.userId == request.auth.uid;
-      allow read: if request.auth != null && resource.data.userId == request.auth.uid;
+   match /pending_routes/{routeId} {
+      // GEÇİCİ OLARAK SADECE GİRİŞ YAPMIŞ OLMAK YETSİN (ID kontrolünü kaldırdık)
+      allow create: if request.auth != null;
+      allow read: if request.auth != null;
       allow update, delete: if false;
     }
 

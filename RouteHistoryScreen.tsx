@@ -1,6 +1,6 @@
-import React, { useEffect, useState, useLayoutEffect } from 'react';
-import { View, Text, FlatList, StyleSheet, ActivityIndicator } from 'react-native';
-import { collection, query, where, orderBy, getDocs, Timestamp } from 'firebase/firestore';
+import React, { useEffect, useState, useLayoutEffect, useCallback } from 'react';
+import { View, Text, FlatList, StyleSheet, ActivityIndicator, RefreshControl } from 'react-native';
+import { collection, query, where, orderBy, getDocs, Timestamp, limit, startAfter, QueryDocumentSnapshot } from 'firebase/firestore';
 import { db } from './firebaseConfig';
 import { useAuth } from './AuthContext';
 import { SPACING, SHADOWS, FONT_SIZES } from './constants/theme';
@@ -18,45 +18,116 @@ interface RouteHistoryItem {
   gaspScore?: number;
 }
 
+const PAGE_LIMIT = 15; // Sayfa başı kayıt sayısı
+
 const RouteHistoryScreen = () => {
   const { user } = useAuth();
   const { colors, isDark } = useTheme();
   const { t, i18n } = useTranslation();
   const navigation = useNavigation();
+
   const [routes, setRoutes] = useState<RouteHistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastVisible, setLastVisible] = useState<QueryDocumentSnapshot | null>(null);
+  const [hasMore, setHasMore] = useState(true);
 
-  // [YENİ] Başlığı dinamik olarak güncelle
   useLayoutEffect(() => {
     navigation.setOptions({
       headerTitle: t('routeHistory.title')
     });
   }, [navigation, i18n.language]);
 
-  useEffect(() => {
+  const fetchRoutes = async (isLoadMore = false) => {
     if (!user) return;
-    const fetchRoutes = async () => {
-      try {
-        const routesRef = collection(db, "routes");
-        const q = query(routesRef, where("userId", "==", user.uid), orderBy("claimedAt", "desc"));
-        const snapshot = await getDocs(q);
+    if (isLoadMore && !hasMore) return;
+    // [EKLEME] Aynı anda birden fazla yükleme yapılmasını engelle
+    if (loadingMore) return;
+
+    if (isLoadMore) {
+      setLoadingMore(true);
+    } else {
+      setLoading(true);
+    }
+
+    try {
+      const routesRef = collection(db, "routes");
+      let q;
+
+      if (isLoadMore && lastVisible) {
+        q = query(
+          routesRef,
+          where("userId", "==", user.uid),
+          orderBy("claimedAt", "desc"),
+          startAfter(lastVisible),
+          limit(PAGE_LIMIT)
+        );
+      } else {
+        q = query(
+          routesRef,
+          where("userId", "==", user.uid),
+          orderBy("claimedAt", "desc"),
+          limit(PAGE_LIMIT)
+        );
+      }
+
+      const snapshot = await getDocs(q);
+
+      if (snapshot.empty) {
+        setHasMore(false);
+        if (!isLoadMore) setRoutes([]);
+      } else {
         const fetchedRoutes: RouteHistoryItem[] = snapshot.docs.map(doc => ({
           id: doc.id, ...doc.data()
         } as RouteHistoryItem));
-        setRoutes(fetchedRoutes);
-      } catch (error) {
-        console.error("Geçmiş hatası:", error);
-      } finally {
-        setLoading(false);
+
+        setLastVisible(snapshot.docs[snapshot.docs.length - 1]);
+
+        if (isLoadMore) {
+          // [DÜZELTME] Zaten listede olanları filtrele (Duplicate Key Hatasını Çözer)
+          setRoutes(prev => {
+            const existingIds = new Set(prev.map(item => item.id));
+            const uniqueNewRoutes = fetchedRoutes.filter(item => !existingIds.has(item.id));
+            return [...prev, ...uniqueNewRoutes];
+          });
+        } else {
+          setRoutes(fetchedRoutes);
+        }
+
+        if (snapshot.docs.length < PAGE_LIMIT) {
+          setHasMore(false);
+        } else {
+          setHasMore(true);
+        }
       }
-    };
+    } catch (error) {
+      console.error("Geçmiş hatası:", error);
+    } finally {
+      setLoading(false);
+      setLoadingMore(false);
+      setRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
     fetchRoutes();
   }, [user]);
 
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    setHasMore(true);
+    setLastVisible(null);
+    // State sıfırlamadan fetchRoutes çağırıyoruz, 
+    // fetchRoutes içinde isLoadMore=false olduğu için setRoutes ile liste yenilenecek
+    fetchRoutes(false);
+  }, []);
+
   const formatDate = (timestamp: Timestamp) => {
     if (!timestamp) return '';
-    // [YENİ] Dile göre tarih formatı
     const locale = i18n.language === 'tr' ? 'tr-TR' : 'en-US';
+    // Timestamp kontrolü (Bazen null gelebilir)
+    if (!timestamp.toDate) return '';
     return timestamp.toDate().toLocaleDateString(locale, {
       day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit'
     });
@@ -65,7 +136,6 @@ const RouteHistoryScreen = () => {
   const formatDuration = (seconds: number) => {
     const m = Math.floor(seconds / 60);
     const s = seconds % 60;
-    // [YENİ] Dile göre süre formatı
     return `${m} ${t('common.min')} ${s} ${t('common.sec')}`;
   };
 
@@ -109,6 +179,15 @@ const RouteHistoryScreen = () => {
     </View>
   );
 
+  const renderFooter = () => {
+    if (!loadingMore) return <View style={{ marginBottom: 20 }} />;
+    return (
+      <View style={{ paddingVertical: 20 }}>
+        <ActivityIndicator size="small" color={colors.primary} />
+      </View>
+    );
+  };
+
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       {loading ? (
@@ -121,6 +200,10 @@ const RouteHistoryScreen = () => {
           renderItem={renderItem}
           keyExtractor={item => item.id}
           contentContainerStyle={styles.listContent}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
+          onEndReached={() => fetchRoutes(true)}
+          onEndReachedThreshold={0.5}
+          ListFooterComponent={renderFooter}
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
               <MaterialCommunityIcons name="run-fast" size={60} color={colors.textSecondary} />

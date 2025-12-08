@@ -36,6 +36,7 @@ export const tr = {
         title: 'Harita',
         startRun: 'KOŞUYA BAŞLA',
         stopSave: 'DURDUR & KAYDET',
+        holdToStop: 'DURDURMAK İÇİN BASILI TUT (2sn)', // [YENİ]
         saving: 'KAYDEDİLİYOR...',
         bgTracking: '📍 Arka plan takibi aktif',
         conquered: 'Bölge Fethedildi!',
@@ -146,7 +147,7 @@ export const tr = {
         conquer: 'Toplam {{target}} bölge fethet'
     },
     routeHistory: {
-        title: 'Geçmiş Koşular',
+        title: 'Run History',
         empty: 'Henüz hiç koşu yapmadın.',
         emptySub: 'İlk rotanı kaydetmek için Harita sekmesine git!',
         km: 'km',
@@ -203,6 +204,7 @@ export const en = {
         title: 'Map',
         startRun: 'START RUN',
         stopSave: 'STOP & SAVE',
+        holdToStop: 'HOLD TO STOP (2s)', // [YENİ]
         saving: 'SAVING...',
         bgTracking: '📍 Background tracking active',
         conquered: 'Region Conquered!',

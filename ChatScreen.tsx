@@ -32,8 +32,6 @@ const ChatScreen = ({ route }: any) => {
 
     const flatListRef = useRef<FlatList>(null);
 
-    // [DÜZELTME] Header yüksekliğini net hesaplayalım
-    // 60px (Header içerik) + insets.top (Çentik payı)
     const headerHeight = 60 + (insets.top || 20);
 
     useEffect(() => {
@@ -54,6 +52,7 @@ const ChatScreen = ({ route }: any) => {
         const messagesRef = collection(db, "chats", chatId, "messages");
         const q = query(messagesRef, orderBy("createdAt", "asc"), limitToLast(limitCount));
 
+        // [DÜZELTME] Error Callback Eklendi
         const unsubscribe = onSnapshot(q, (snapshot) => {
             const msgs = snapshot.docs.map(doc => ({
                 id: doc.id,
@@ -65,9 +64,11 @@ const ChatScreen = ({ route }: any) => {
             if (limitCount === 25 || msgs.length <= limitCount) {
                 setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 100);
             }
+        }, (error) => {
+            console.log("Mesajlar yüklenemedi (Offline olabilir):", error.message);
+            setIsLoadingMore(false);
         });
 
-        // Klavye açılınca listeyi en alta kaydır
         const keyboardDidShowListener = Keyboard.addListener(
             'keyboardDidShow',
             () => flatListRef.current?.scrollToEnd({ animated: true })
@@ -141,7 +142,6 @@ const ChatScreen = ({ route }: any) => {
 
     return (
         <View style={[styles.container, { backgroundColor: colors.background }]}>
-            {/* Header */}
             <View style={[
                 styles.header,
                 {
@@ -166,11 +166,8 @@ const ChatScreen = ({ route }: any) => {
                 <View style={{ width: 28 }} />
             </View>
 
-            {/* [ÖNEMLİ] Klavye Yönetimi Düzeltmesi */}
             <KeyboardAvoidingView
                 style={{ flex: 1 }}
-                // Android'de "height" veya "padding" bazen çakışır, iOS için "padding" şarttır.
-                // Eğer Android'de input hala görünmüyorsa behavior="height" deneyebilirsiniz.
                 behavior={Platform.OS === "ios" ? "padding" : "height"}
                 keyboardVerticalOffset={Platform.OS === "ios" ? headerHeight : 0}
             >

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
     StyleSheet, View, Text, ActivityIndicator, TouchableOpacity,
-    Modal, ScrollView as GenericScrollView, Platform, Animated, SafeAreaView
+    Modal, ScrollView as GenericScrollView, Platform, Animated, SafeAreaView, Alert
 } from 'react-native';
 import MapView, { Region, PROVIDER_GOOGLE } from 'react-native-maps';
 import * as turf from '@turf/turf';
@@ -10,18 +10,18 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 import {
     collection, doc, serverTimestamp, GeoPoint,
-    onSnapshot, addDoc
+    getDoc, addDoc, onSnapshot, writeBatch, increment, Timestamp
 } from 'firebase/firestore';
 import { db } from './firebaseConfig';
 import { useNavigation } from '@react-navigation/native';
-import { Quest } from './AuthContext';
+import { Quest } from './types';
 import { useUserStore } from './store/useUserStore';
 import { geohashForLocation } from 'geofire-common';
 
 import LocationPermissionModal from './components/LocationPermissionModal';
 import * as Location from 'expo-location';
 import {
-    calculateRouteDistance, Coordinate, shareImage, calculateDistance, checkDeviceSecurity
+    calculateRouteDistance, Coordinate, sendPushNotification, getLocalISOString, shareImage, calculateDistance, checkDeviceSecurity
 } from './utils';
 import { useRouteTracker } from './hooks/useRouteTracker';
 import { useRouteFetcher, ConqueredRoute } from './hooks/useRouteFetcher';
@@ -31,6 +31,7 @@ import TrackingControls from './components/TrackingControls';
 import { useAlert } from './AlertContext';
 import { COLORS, SHADOWS, FONT_SIZES, SPACING } from './constants/theme';
 import { useTheme } from './ThemeContext';
+import { generateDailyQuests, updateQuestProgress } from './QuestSystem';
 import { useTranslation } from 'react-i18next';
 import { LinearGradient } from 'expo-linear-gradient';
 
@@ -38,6 +39,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 const BUFFER_METERS = 15;
 const PATH_WIDTH_KM = 0.02;
 const MIN_DISTANCE_KM = 0.1;
+const CLUSTER_ZOOM_THRESHOLD = 0.04;
 
 const createBufferedRoutePolygon = (coords: Coordinate[]): Coordinate[] => {
     if (!coords || coords.length < 2) return coords;
@@ -58,6 +60,40 @@ const createBufferedRoutePolygon = (coords: Coordinate[]): Coordinate[] => {
     } catch (error) {
         console.error("Buffer oluşturma hatası:", error);
         return coords;
+    }
+};
+
+const coordsToLineString = (coords: Coordinate[]): any | null => {
+    if (!coords || coords.length < 2) return null;
+    const coordinates = coords.map(c => [c.longitude, c.latitude]);
+    return turf.lineString(coordinates);
+};
+
+const checkTurfIntersection = (newRouteCoords: Coordinate[], targetRouteCoords: Coordinate[]): boolean => {
+    const newRouteLine = coordsToLineString(newRouteCoords);
+    if (!newRouteLine) return false;
+    try {
+        const newRouteBuffer = turf.buffer(newRouteLine, BUFFER_METERS, { units: 'meters' });
+        if (!newRouteBuffer) return false;
+        const isClosedPolygon =
+            targetRouteCoords.length > 3 &&
+            Math.abs(targetRouteCoords[0].latitude - targetRouteCoords[targetRouteCoords.length - 1].latitude) < 0.00001 &&
+            Math.abs(targetRouteCoords[0].longitude - targetRouteCoords[targetRouteCoords.length - 1].longitude) < 0.00001;
+        let targetGeometry;
+        if (isClosedPolygon) {
+            const polygonCoords = targetRouteCoords.map(c => [c.longitude, c.latitude]);
+            targetGeometry = turf.polygon([polygonCoords]);
+        } else {
+            const targetLine = coordsToLineString(targetRouteCoords);
+            if (!targetLine) return false;
+            const targetBuffer = turf.buffer(targetLine, BUFFER_METERS, { units: 'meters' });
+            if (!targetBuffer) return false;
+            targetGeometry = targetBuffer;
+        }
+        return turf.booleanIntersects(newRouteBuffer, targetGeometry);
+    } catch (error) {
+        console.error("Turf.js kesişim hatası:", error);
+        return false;
     }
 };
 
@@ -165,6 +201,7 @@ const OfflineIndicator = ({ isOnline, isSyncing, pendingCount }: { isOnline: boo
     );
 };
 
+// --- HARİTA STİLİ ---
 const DARK_MAP_STYLE = [
     { "elementType": "geometry", "stylers": [{ "color": "#242f3e" }] },
     { "elementType": "labels.text.fill", "stylers": [{ "color": "#746855" }] },
@@ -183,6 +220,7 @@ const DARK_MAP_STYLE = [
     { "featureType": "water", "elementType": "labels.text.fill", "stylers": [{ "color": "#515c6d" }] },
     { "featureType": "water", "elementType": "labels.text.stroke", "stylers": [{ "color": "#17263c" }] }
 ];
+
 
 const MapScreen = () => {
     const user = useUserStore(state => state.user);
@@ -213,9 +251,10 @@ const MapScreen = () => {
     const [questsVisible, setQuestsVisible] = useState(false);
     const [dailyQuests, setDailyQuests] = useState<Quest[]>([]);
     const [showGaspModal, setShowGaspModal] = useState(false);
-
-    // Görüntüleme amaçlı, sunucudan veri geldikçe güncellenebilir
     const [gaspData, setGaspData] = useState({ count: 0, totalScore: 0 });
+
+    // Kümeleme durumu
+    const [shouldCluster, setShouldCluster] = useState(false);
 
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const scaleAnim = useRef(new Animated.Value(0.5)).current;
@@ -250,12 +289,13 @@ const MapScreen = () => {
         const doSync = async () => {
             if (isOnline) {
                 const count = await syncRoutes();
-                if (count > 0) showAlert(t('common.success') as string, `${count} çevrimdışı rota sunucuya gönderildi!`, 'success');
+                if (count > 0) showAlert(t('common.success') as string, `${count} çevrimdışı rota başarıyla sunucuya gönderildi!`, 'success');
             }
         };
         doSync();
     }, [isOnline]);
 
+    // [DÜZELTME] Aktif Renk Dinleme - Offline Korumalı
     useEffect(() => {
         if (!userId) return;
         const userDocRef = doc(db, "users", userId);
@@ -264,6 +304,9 @@ const MapScreen = () => {
                 const data = docSnap.data();
                 if (data.inventory?.activeColor) setActiveColor(data.inventory.activeColor);
             }
+        }, (error) => {
+            // Offline hata koruması
+            console.log("Aktif renk dinlenemedi (Offline):", error.message);
         });
         return () => unsubscribe();
     }, [userId]);
@@ -275,6 +318,7 @@ const MapScreen = () => {
 
     const onRegionChangeComplete = useCallback((region: Region) => {
         currentRegionRef.current = region;
+        setShouldCluster(region.latitudeDelta > CLUSTER_ZOOM_THRESHOLD);
         loadRoutesForRegion(region);
 
         if (conqueredRoutes.length > 50) {
@@ -311,6 +355,10 @@ const MapScreen = () => {
             return;
         }
 
+        if (Platform.OS === 'android') {
+            // Pil uyarısı burada
+        }
+
         try {
             setShowPermissionModal(false);
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -338,7 +386,35 @@ const MapScreen = () => {
             showAlert(t('common.warning') as string, t('shop.insufficientFunds') as string, 'warning');
             return;
         }
-        showAlert(t('map.shieldActive') as string, "Kalkan özelliği sunucu doğrulamasından sonra aktif olacaktır.", "info");
+        const now = Date.now();
+        const currentShield = selectedRoute.shieldUntil instanceof Timestamp ? selectedRoute.shieldUntil.toMillis() : 0;
+        if (currentShield > now) {
+            showAlert(t('common.warning') as string, t('map.shieldActive') as string, 'warning');
+            return;
+        }
+        showAlert(t('map.shieldActive') as string, t('map.shieldMsg') as string, "warning", [
+            { text: t('common.cancel') as string, style: "cancel" },
+            {
+                text: t('shop.use') as string,
+                onPress: async () => {
+                    try {
+                        const batch = writeBatch(db);
+                        const routeRef = doc(db, "routes", selectedRoute.id);
+                        const userRef = doc(db, "users", user.uid);
+                        const shieldUntilDate = new Date(Date.now() + 24 * 60 * 60 * 1000);
+                        const shieldTimestamp = Timestamp.fromDate(shieldUntilDate);
+                        batch.update(routeRef, { shieldUntil: shieldTimestamp });
+                        batch.update(userRef, { "inventory.shields": increment(-1) });
+                        await batch.commit();
+                        setConqueredRoutes(prev => prev.map(r => r.id === selectedRoute.id ? { ...r, shieldUntil: shieldTimestamp } : r));
+                        setSelectedRoute(null);
+                        showAlert(t('common.success') as string, t('map.shieldMsg') as string, 'success');
+                    } catch (err) {
+                        showAlert(t('common.error') as string, "İşlem başarısız oldu.", 'error');
+                    }
+                }
+            }
+        ]);
     };
 
     const handleToggleTracking = async () => {
@@ -367,7 +443,6 @@ const MapScreen = () => {
                     setIsSaving(false);
                     return;
                 }
-
                 let simplifiedCoords = privacyFilteredCoords;
                 try {
                     const lineString = turf.lineString(privacyFilteredCoords.map(c => [c.longitude, c.latitude]));
@@ -383,10 +458,6 @@ const MapScreen = () => {
                 } catch (e) { }
 
                 const durationInSeconds = Math.floor(duration / 1000);
-
-                // --- GÜVENLİK ---
-                // Sadece veriyi 'pending_routes' koleksiyonuna gönderiyoruz.
-                // Puan hesaplama vs. sunucuda yapılacak.
 
                 const pendingRouteData = {
                     userId,
@@ -421,8 +492,8 @@ const MapScreen = () => {
 
                     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                     showAlert(
-                        "Rota İnceleniyor ⏳",
-                        "Rotanız sunucuya gönderildi. Kontrolden sonra haritada görünecek ve puanlarınız eklenecektir.",
+                        "İnceleniyor ⏳",
+                        "Rotanız sunucuya gönderildi. Güvenlik kontrolünden sonra puanlarınız eklenecek ve haritada görünecektir.",
                         'success',
                         [
                             { text: t('common.ok') as string, style: 'default' },
@@ -458,7 +529,16 @@ const MapScreen = () => {
             <OfflineIndicator isOnline={isOnline ?? false} isSyncing={isSyncing} pendingCount={offlineRoutes.length} />
 
             <MapView ref={mapRef} style={styles.map} initialRegion={{ latitude: currentLocation.latitude, longitude: currentLocation.longitude, latitudeDelta: 0.015, longitudeDelta: 0.015 }} showsUserLocation={true} followsUserLocation={isTracking} loadingEnabled={true} onRegionChangeComplete={onRegionChangeComplete} onPress={() => setSelectedRoute(null)} toolbarEnabled={false} customMapStyle={isDark ? DARK_MAP_STYLE : []} provider={PROVIDER_GOOGLE}>
-                <MapOverlay routeCoordinates={routeCoordinates} visibleRoutes={visibleRoutes} userId={userId} selectedRoute={selectedRoute} handleRoutePress={handleRoutePressCallback} getRouteMidpoint={getRouteMidpoint} userActiveColor={activeColor} />
+                <MapOverlay
+                    routeCoordinates={routeCoordinates}
+                    visibleRoutes={visibleRoutes}
+                    userId={userId}
+                    selectedRoute={selectedRoute}
+                    handleRoutePress={handleRoutePressCallback}
+                    getRouteMidpoint={getRouteMidpoint}
+                    userActiveColor={activeColor}
+                    shouldCluster={shouldCluster}
+                />
             </MapView>
             {isFetchingRoutes && <View style={[styles.loadingOverlay, { backgroundColor: isDark ? 'rgba(30,30,30,0.8)' : 'rgba(255,255,255,0.8)' }]}><ActivityIndicator size="small" color={colors.primary} /><Text style={[styles.loadingText, { color: colors.text }]}>{t('common.loading') as string}</Text></View>}
             {isBackgroundTracking && <View style={styles.backgroundTrackingIndicator}><Text style={styles.backgroundTrackingText}>{t('map.bgTracking') as string}</Text></View>}

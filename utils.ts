@@ -102,6 +102,7 @@ export const sendPushNotification = async (expoPushToken: string, title: string,
     console.error("Bildirim gönderme hatası:", error);
   }
 };
+declare const __DEV__: boolean;
 
 // [GÜNCELLENDİ] Cihaz Güvenlik Kontrolü
 export const checkDeviceSecurity = async (): Promise<{ safe: boolean; reason?: string }> => {

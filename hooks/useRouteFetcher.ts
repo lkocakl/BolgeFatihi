@@ -1,7 +1,7 @@
 import { useState, useRef } from 'react';
 import { Region } from 'react-native-maps';
 import {
-    collection, query, getDocs, where, Timestamp, FieldValue
+    collection, query, getDocs, where, limit, Timestamp, FieldValue
 } from 'firebase/firestore';
 import { db } from '../firebaseConfig';
 import { geohashQueryBounds } from 'geofire-common';
@@ -10,7 +10,6 @@ import { Coordinate } from '../utils';
 export interface ConqueredRoute {
     id: string;
     ownerId: string;
-    // [YENİ] Performans için kullanıcı adını doğrudan rota üzerinde tutuyoruz
     ownerName?: string;
     coords: Coordinate[];
     distanceKm: number;
@@ -21,6 +20,10 @@ export interface ConqueredRoute {
     shieldUntil?: Timestamp;
 }
 
+// [YENİ] Zoom seviyesi kontrolü (Çok uzaksa veri çekme)
+const MAX_LATITUDE_DELTA_FOR_FETCH = 0.2; // Yaklaşık şehir görünümü
+const ROUTES_LIMIT_PER_QUERY = 25; // Her bir geohash kutusu için maksimum rota
+
 export const useRouteFetcher = () => {
     const [conqueredRoutes, setConqueredRoutes] = useState<ConqueredRoute[]>([]);
     const [isFetchingRoutes, setIsFetchingRoutes] = useState(false);
@@ -28,13 +31,19 @@ export const useRouteFetcher = () => {
 
     const loadRoutesForRegion = async (region: Region) => {
         if (isFetchingRoutes) return;
+
+        // [YENİ] Eğer harita çok uzaksa (Zoom out), veri çekme (Performans ve Maliyet tasarrufu)
+        if (region.latitudeDelta > MAX_LATITUDE_DELTA_FOR_FETCH) {
+            // İsterseniz burada console.log("Zoom seviyesi çok yüksek, veri çekilmedi") diyebilirsiniz.
+            return;
+        }
+
         setIsFetchingRoutes(true);
 
         const center: Coordinate = {
             latitude: region.latitude,
             longitude: region.longitude
         };
-        // Yarıçap hesaplaması (kabaca)
         const radiusInM = (region.latitudeDelta * 111320) / 2;
 
         const bounds = geohashQueryBounds([center.latitude, center.longitude], radiusInM);
@@ -58,7 +67,8 @@ export const useRouteFetcher = () => {
                 return query(
                     collection(db, "routes"),
                     where("geohash", ">=", hashRange[0]),
-                    where("geohash", "<=", hashRange[1])
+                    where("geohash", "<=", hashRange[1]),
+                    limit(ROUTES_LIMIT_PER_QUERY) // [YENİ] Limit eklendi
                 );
             });
 
@@ -67,6 +77,9 @@ export const useRouteFetcher = () => {
 
             snapshots.forEach(snapshot => {
                 snapshot.forEach(doc => {
+                    // Mevcut state'de zaten varsa tekrar işleme
+                    // (conqueredRoutes state'ine bakmak yerine buradaki map'i kullanıyoruz, 
+                    // fakat tam doğruluk için state kontrolü de yapılabilir ama performans için şimdilik yeterli)
                     if (!uniqueRoutesMap.has(doc.id)) {
                         const data = doc.data();
                         const routeCoords: Coordinate[] = (data.coords || []).map((gp: any) => ({
@@ -77,7 +90,6 @@ export const useRouteFetcher = () => {
                         uniqueRoutesMap.set(doc.id, {
                             id: doc.id,
                             ownerId: data.ownerId || data.userId,
-                            // [YENİ] Veriyi al
                             ownerName: data.ownerName,
                             coords: routeCoords,
                             distanceKm: data.distanceKm || 0,
@@ -102,7 +114,7 @@ export const useRouteFetcher = () => {
             }
         } catch (error) {
             console.error("Rotalar çekilirken hata: ", error);
-            // Hata durumunda geohash'i tekrar denenebilir yapmak için silebiliriz
+            // Hata durumunda, tekrar denenebilmesi için seti temizle
             newGeohashesToLoad.forEach(hash => loadedGeohashes.current.delete(hash));
         } finally {
             setIsFetchingRoutes(false);

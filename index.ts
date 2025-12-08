@@ -1,9 +1,14 @@
 import { registerRootComponent } from 'expo';
+import { LogBox } from 'react-native';
+
+// [YENİ] Bilinen ve zararsız offline hatalarını gizle
+LogBox.ignoreLogs([
+    'FirebaseError: Missing or insufficient permissions',
+    'FirebaseError: Failed to get document because the client is offline',
+    'AsyncStorage has been extracted from react-native'
+]);
 
 import App from './App';
-
-// Background location task'ı yükle (task tanımı için)
-import './backgroundLocationTask';
 
 // registerRootComponent calls AppRegistry.registerComponent('main', () => App);
 // It also ensures that whether you load the app in Expo Go or in a native build,

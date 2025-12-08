@@ -1,21 +1,23 @@
 import { useState, useEffect } from 'react';
-import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
+import NetInfo from '@react-native-community/netinfo';
 
 export const useNetworkStatus = () => {
-    const [isConnected, setIsConnected] = useState<boolean | null>(true);
-    const [isInternetReachable, setIsInternetReachable] = useState<boolean | null>(true);
+    // Başlangıç değeri null (Henüz kontrol edilmedi)
+    const [isOnline, setIsOnline] = useState<boolean | null>(null);
 
     useEffect(() => {
-        const unsubscribe = NetInfo.addEventListener((state: NetInfoState) => {
-            setIsConnected(state.isConnected);
-            setIsInternetReachable(state.isInternetReachable);
+        // İlk anlık durumu çek
+        NetInfo.fetch().then(state => {
+            setIsOnline(!!state.isConnected && !!state.isInternetReachable);
+        });
+
+        // Değişiklikleri dinle
+        const unsubscribe = NetInfo.addEventListener(state => {
+            setIsOnline(!!state.isConnected && !!state.isInternetReachable);
         });
 
         return () => unsubscribe();
     }, []);
 
-    // Bağlantı var mı? (Hem bağlı hem de internete erişebiliyor olmalı)
-    const isOnline = isConnected && isInternetReachable !== false;
-
-    return { isOnline, isConnected, isInternetReachable };
+    return { isOnline };
 };

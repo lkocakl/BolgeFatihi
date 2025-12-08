@@ -1,6 +1,11 @@
 import { initializeApp } from 'firebase/app';
-import { getFirestore } from 'firebase/firestore';
-import { getAuth } from 'firebase/auth'; // initializeAuth ve getReactNativePersistence kaldırıldı
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager
+} from 'firebase/firestore';
+import { getAuth, initializeAuth } from 'firebase/auth'; // getReactNativePersistence kaldırıldı
 import { getStorage } from 'firebase/storage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -17,12 +22,27 @@ const firebaseConfig = {
 // 2. Firebase uygulamasını başlat
 export const app = initializeApp(firebaseConfig);
 
-// 3. Firestore'u al
-export const db = getFirestore(app);
+// 3. Auth Başlatma (Hatasız Yöntem)
+// React Native persistence'ı manuel vermeye gerek yok, otomatik algılanır.
+// Ancak garanti olsun diye ReactNativeAsyncStorage ile initializeAuth kullanabiliriz.
+// Eğer o da hata verirse, sadece getAuth(app) yeterlidir.
 
-// 4. Storage'ı al
+let authInstance;
+try {
+  // Modern yöntem: Persistence otomatik
+  authInstance = getAuth(app);
+} catch (e: any) {
+  console.error("Auth başlatma hatası:", e);
+  authInstance = getAuth(app);
+}
+export const auth = authInstance;
+
+// 4. Firestore Başlatma (Offline Cache Aktif)
+export const db = initializeFirestore(app, {
+  localCache: persistentLocalCache({
+    tabManager: persistentMultipleTabManager()
+  })
+});
+
+// 5. Storage
 export const storage = getStorage(app);
-
-// 5. Auth modülünü başlat
-// React Native'de getAuth() artık otomatik olarak persistence'ı (AsyncStorage) algılar.
-export const auth = getAuth(app);

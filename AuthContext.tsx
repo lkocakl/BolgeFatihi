@@ -5,7 +5,8 @@ import { auth, db } from './firebaseConfig';
 import { ActivityIndicator, View, StyleSheet } from 'react-native';
 import { useUserStore } from './store/useUserStore';
 import { useSocialStore } from './store/useSocialStore';
-// Tipleri dışa aktararak diğer dosyaların (MapScreen vb.) bozulmamasını sağlıyoruz
+import { useNetworkStatus } from './hooks/useNetworkStatus';
+
 export * from './types';
 
 interface AuthContextType {
@@ -21,7 +22,6 @@ interface AuthProviderProps {
 }
 
 export const AuthProvider = ({ children }: AuthProviderProps) => {
-  // Store Setter'ları
   const setUser = useUserStore((s) => s.setUser);
   const setUserProfile = useUserStore((s) => s.setUserProfile);
   const setLoading = useUserStore((s) => s.setLoading);
@@ -29,8 +29,8 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
   const resetSocial = useSocialStore((s) => s.reset);
   const resetUser = useUserStore((s) => s.logout);
 
-  // Loading durumu (UI için)
   const loading = useUserStore((s) => s.loading);
+  const { isOnline } = useNetworkStatus();
 
   useEffect(() => {
     let unsubscribeFirestore: (() => void) | null = null;
@@ -40,13 +40,29 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     const unsubscribeAuth = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
 
-      // Önceki dinleyicileri temizle
+      // Temizlik
       if (unsubscribeFirestore) unsubscribeFirestore();
       if (unsubscribeRequests) unsubscribeRequests();
       if (unsubscribeChats) unsubscribeChats();
 
       if (currentUser) {
-        // 1. Kullanıcı Profili Dinleyicisi
+        // [KRİTİK DÜZELTME] 
+        // 1. isOnline === null ise (Kontrol ediliyor) -> Bekle
+        // 2. isOnline === false ise (İnternet yok) -> Dinleyici başlatma, Loading'i kapat (Cache görünsün)
+
+        if (isOnline === null) {
+          return; // Henüz karar verme
+        }
+
+        if (isOnline === false) {
+          console.log("İnternet yok. Dinleyiciler başlatılmadı. Cache kullanılıyor.");
+          setLoading(false);
+          return;
+        }
+
+        // --- İNTERNET VARSA DİNLEYİCİLERİ BAŞLAT ---
+
+        // 1. Profil
         const userDocRef = doc(db, "users", currentUser.uid);
         unsubscribeFirestore = onSnapshot(userDocRef, (docSnap) => {
           if (docSnap.exists()) {
@@ -55,9 +71,12 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
             setUserProfile(null);
           }
           setLoading(false);
+        }, (error) => {
+          console.log("Profil verisi hatası (Offline?):", error.message);
+          setLoading(false);
         });
 
-        // 2. Arkadaş İstekleri Dinleyicisi
+        // 2. İstekler
         const requestsQuery = query(
           collection(db, "friend_requests"),
           where("toId", "==", currentUser.uid),
@@ -65,11 +84,10 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         );
 
         unsubscribeRequests = onSnapshot(requestsQuery, (snapshot) => {
-          // İstek sayısını güncelle, mesaj sayısını mevcut store'dan al
           setSocialCounts(snapshot.size, useSocialStore.getState().unreadMessagesCount);
-        });
+        }, (error) => console.log("İstek dinleme hatası:", error.message));
 
-        // 3. Sohbet Mesajları Dinleyicisi
+        // 3. Sohbetler
         const chatsQuery = query(
           collection(db, "chats"),
           where("participants", "array-contains", currentUser.uid)
@@ -83,16 +101,13 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
               totalUnread += data.unreadCounts[currentUser.uid];
             }
           });
-          // Mesaj sayısını güncelle, istek sayısını mevcut store'dan al
           setSocialCounts(useSocialStore.getState().friendRequestsCount, totalUnread);
-        }, (error) => {
-          console.log("Chat dinleme hatası:", error.message);
-        });
+        }, (error) => console.log("Sohbet dinleme hatası:", error.message));
 
       } else {
-        // Çıkış yapıldı, her şeyi sıfırla
-        resetUser(); // User store sıfırla
-        resetSocial(); // Social store sıfırla
+        // Çıkış yapıldı
+        resetUser();
+        resetSocial();
         setLoading(false);
       }
     });
@@ -103,11 +118,14 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
       if (unsubscribeRequests) unsubscribeRequests();
       if (unsubscribeChats) unsubscribeChats();
     };
-  }, []);
+  }, [isOnline]); // isOnline değişince burası tekrar çalışır ve bağlantı kurar
 
   const logout = async () => {
-    await signOut(auth);
-    // State temizliği onAuthStateChanged içinde otomatik yapılacak
+    try {
+      await signOut(auth);
+    } catch (e) {
+      console.log("Çıkış hatası:", e);
+    }
   };
 
   if (loading) {
@@ -118,8 +136,6 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     );
   }
 
-  // Geriye dönük uyumluluk için context üzerinden sadece logout'u veriyoruz.
-  // Diğer veriler artık direkt useUserStore() ile çekilmeli.
   return (
     <AuthContext.Provider value={{ logout }}>
       {children}
@@ -127,8 +143,6 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
   );
 };
 
-// Hook: Sadece logout fonksiyonunu ve geriye dönük uyumluluğu sağlar.
-// Yeni bileşenlerde direkt useUserStore kullanılması önerilir.
 export const useAuth = () => {
   const context = useContext(AuthContext);
   const user = useUserStore(s => s.user);

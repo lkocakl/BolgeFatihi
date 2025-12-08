@@ -1,11 +1,11 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Dimensions } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SPACING, FONT_SIZES, SHADOWS } from '../constants/theme';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useTheme } from '../ThemeContext';
-import { useTranslation } from 'react-i18next'; // [YENİ]
+import { useTranslation } from 'react-i18next';
 
 interface TrackingControlsProps {
     isTracking: boolean;
@@ -27,11 +27,46 @@ const TrackingControls = ({
     formatDuration
 }: TrackingControlsProps) => {
     const { colors, isDark } = useTheme();
-    const { t } = useTranslation(); // [YENİ]
+    const { t } = useTranslation();
 
-    const handlePress = () => {
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-        onToggleTracking();
+    // [YENİ] Buton Kilidi (Cool-down) State'i
+    const [isCoolDown, setIsCoolDown] = useState(false);
+
+    // isTracking false olduğunda (koşu bittiğinde) 2 saniyelik kilit koy
+    useEffect(() => {
+        if (!isTracking) {
+            setIsCoolDown(true);
+            const timer = setTimeout(() => {
+                setIsCoolDown(false);
+            }, 2000); // 2 saniye boyunca yeni koşu başlatılamaz
+            return () => clearTimeout(timer);
+        }
+    }, [isTracking]);
+
+    // Kısa basma işlemi (Sadece başlatmak için)
+    const handleShortPress = () => {
+        // Kaydediliyorsa veya Kilitliyse (Cool-down) işlem yapma
+        if (isSaving || isCoolDown) return;
+
+        if (!isTracking) {
+            // BAŞLATMA: Tek tık yeterli
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+            onToggleTracking();
+        } else {
+            // DURDURMA: Tek tıkla durmaz, kullanıcıyı uyar (Titreşim ile)
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+        }
+    };
+
+    // Uzun basma işlemi (Sadece durdurmak için)
+    const handleLongPress = () => {
+        if (isSaving) return;
+
+        if (isTracking) {
+            // DURDURMA: Uzun basınca durur
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            onToggleTracking();
+        }
     };
 
     return (
@@ -52,22 +87,26 @@ const TrackingControls = ({
 
             <View style={styles.buttonContainer}>
                 <TouchableOpacity
-                    onPress={handlePress}
+                    onPress={handleShortPress}
+                    onLongPress={isTracking ? handleLongPress : undefined}
+                    delayLongPress={1500} // 1.5 saniye basılı tutma süresi
                     disabled={isSaving}
                     activeOpacity={0.8}
                 >
                     <LinearGradient
                         colors={
-                            (isSaving ? [colors.textSecondary, colors.textSecondary] :
-                                isTracking ? [colors.error, '#B71C1C'] :
-                                    colors.primaryGradient) as [string, string, ...string[]]
+                            (isSaving || isCoolDown // Kayıt veya Kilit sırasında gri yap
+                                ? [colors.textSecondary, colors.textSecondary]
+                                : isTracking
+                                    ? [colors.error, '#B71C1C']
+                                    : colors.primaryGradient) as [string, string, ...string[]]
                         }
                         start={{ x: 0, y: 0 }}
                         end={{ x: 1, y: 0 }}
                         style={styles.mainButton}
                     >
                         <MaterialCommunityIcons
-                            name={isSaving ? "loading" : isTracking ? "stop" : "run"}
+                            name={isSaving ? "loading" : isTracking ? "stop" : (isCoolDown ? "timer-sand" : "run")}
                             size={24}
                             color="white"
                             style={{ marginRight: 8 }}
@@ -76,8 +115,8 @@ const TrackingControls = ({
                             {isSaving
                                 ? t('map.saving')
                                 : isTracking
-                                    ? t('map.stopSave')
-                                    : t('map.startRun')}
+                                    ? t('map.holdToStop') // "DURDURMAK İÇİN BASILI TUT"
+                                    : (isCoolDown ? "LÜTFEN BEKLEYİN..." : t('map.startRun'))}
                         </Text>
                     </LinearGradient>
                 </TouchableOpacity>
