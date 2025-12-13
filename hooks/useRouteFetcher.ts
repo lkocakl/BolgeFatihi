@@ -1,7 +1,7 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { Region } from 'react-native-maps';
 import {
-    collection, query, getDocs, where, limit, Timestamp, FieldValue
+    collection, query, where, limit, Timestamp, FieldValue, onSnapshot
 } from 'firebase/firestore';
 import { db } from '../firebaseConfig';
 import { geohashQueryBounds } from 'geofire-common';
@@ -20,25 +20,23 @@ export interface ConqueredRoute {
     shieldUntil?: Timestamp;
 }
 
-// [YENİ] Zoom seviyesi kontrolü (Çok uzaksa veri çekme)
-const MAX_LATITUDE_DELTA_FOR_FETCH = 0.2; // Yaklaşık şehir görünümü
-const ROUTES_LIMIT_PER_QUERY = 25; // Her bir geohash kutusu için maksimum rota
+const MAX_LATITUDE_DELTA_FOR_FETCH = 0.2;
+const ROUTES_LIMIT_PER_QUERY = 50; // Anlık dinlemede limit biraz daha esnek olabilir
 
 export const useRouteFetcher = () => {
     const [conqueredRoutes, setConqueredRoutes] = useState<ConqueredRoute[]>([]);
     const [isFetchingRoutes, setIsFetchingRoutes] = useState(false);
+
+    // Aktif dinleyicileri (unsubscribe fonksiyonlarını) tutmak için
+    const activeListeners = useRef<(() => void)[]>([]);
     const loadedGeohashes = useRef<Set<string>>(new Set());
 
+    // Bölge değiştiğinde çalışır
     const loadRoutesForRegion = async (region: Region) => {
-        if (isFetchingRoutes) return;
-
-        // [YENİ] Eğer harita çok uzaksa (Zoom out), veri çekme (Performans ve Maliyet tasarrufu)
+        // Zoom çok uzaksa dinleme yapma (Performans)
         if (region.latitudeDelta > MAX_LATITUDE_DELTA_FOR_FETCH) {
-            // İsterseniz burada console.log("Zoom seviyesi çok yüksek, veri çekilmedi") diyebilirsiniz.
             return;
         }
-
-        setIsFetchingRoutes(true);
 
         const center: Coordinate = {
             latitude: region.latitude,
@@ -47,79 +45,103 @@ export const useRouteFetcher = () => {
         const radiusInM = (region.latitudeDelta * 111320) / 2;
 
         const bounds = geohashQueryBounds([center.latitude, center.longitude], radiusInM);
-        const newGeohashesToLoad: string[] = [];
+        const newGeohashesToListen: string[] = [];
 
+        // Henüz dinlemediğimiz bölgeleri bul
         for (const b of bounds) {
             const geohash = b.join();
             if (!loadedGeohashes.current.has(geohash)) {
-                newGeohashesToLoad.push(geohash);
+                newGeohashesToListen.push(geohash);
                 loadedGeohashes.current.add(geohash);
             }
         }
 
-        if (newGeohashesToLoad.length === 0) {
-            setIsFetchingRoutes(false);
-            return;
-        }
+        if (newGeohashesToListen.length === 0) return;
+
+        setIsFetchingRoutes(true);
 
         try {
-            const queries = newGeohashesToLoad.map(hashRange => {
-                return query(
+            newGeohashesToListen.forEach(hashRange => {
+                const q = query(
                     collection(db, "routes"),
                     where("geohash", ">=", hashRange[0]),
                     where("geohash", "<=", hashRange[1]),
-                    limit(ROUTES_LIMIT_PER_QUERY) // [YENİ] Limit eklendi
+                    limit(ROUTES_LIMIT_PER_QUERY)
                 );
-            });
 
-            const snapshots = await Promise.all(queries.map(q => getDocs(q)));
-            const uniqueRoutesMap = new Map<string, ConqueredRoute>();
+                // [YENİ] onSnapshot ile ANLIK dinleme başlatıyoruz
+                const unsubscribe = onSnapshot(q, (snapshot) => {
+                    const changes = snapshot.docChanges();
 
-            snapshots.forEach(snapshot => {
-                snapshot.forEach(doc => {
-                    // Mevcut state'de zaten varsa tekrar işleme
-                    // (conqueredRoutes state'ine bakmak yerine buradaki map'i kullanıyoruz, 
-                    // fakat tam doğruluk için state kontrolü de yapılabilir ama performans için şimdilik yeterli)
-                    if (!uniqueRoutesMap.has(doc.id)) {
-                        const data = doc.data();
-                        const routeCoords: Coordinate[] = (data.coords || []).map((gp: any) => ({
-                            latitude: gp.latitude,
-                            longitude: gp.longitude
-                        }));
+                    // Sadece değişiklik varsa state güncelle (Performans)
+                    if (changes.length === 0) return;
 
-                        uniqueRoutesMap.set(doc.id, {
-                            id: doc.id,
-                            ownerId: data.ownerId || data.userId,
-                            ownerName: data.ownerName,
-                            coords: routeCoords,
-                            distanceKm: data.distanceKm || 0,
-                            gaspScore: data.gaspScore || 0,
-                            claimedAt: data.claimedAt,
-                            durationSeconds: data.durationSeconds,
-                            geohash: data.geohash,
-                            shieldUntil: data.shieldUntil
+                    setConqueredRoutes(prevRoutes => {
+                        const nextRoutes = [...prevRoutes];
+
+                        changes.forEach(change => {
+                            const doc = change.doc;
+                            const data = doc.data();
+                            const routeData: ConqueredRoute = {
+                                id: doc.id,
+                                ownerId: data.ownerId || data.userId,
+                                ownerName: data.ownerName,
+                                coords: (data.coords || []).map((gp: any) => ({
+                                    latitude: gp.latitude,
+                                    longitude: gp.longitude
+                                })),
+                                distanceKm: data.distanceKm || 0,
+                                gaspScore: data.gaspScore || 0,
+                                claimedAt: data.claimedAt,
+                                durationSeconds: data.durationSeconds,
+                                geohash: data.geohash,
+                                shieldUntil: data.shieldUntil
+                            };
+
+                            if (change.type === "added") {
+                                // Eğer listede yoksa ekle
+                                if (!nextRoutes.find(r => r.id === routeData.id)) {
+                                    nextRoutes.push(routeData);
+                                }
+                            }
+                            if (change.type === "modified") {
+                                // Listede varsa güncelle
+                                const index = nextRoutes.findIndex(r => r.id === routeData.id);
+                                if (index !== -1) {
+                                    nextRoutes[index] = routeData;
+                                }
+                            }
+                            if (change.type === "removed") {
+                                // Listeden sil
+                                const index = nextRoutes.findIndex(r => r.id === routeData.id);
+                                if (index !== -1) {
+                                    nextRoutes.splice(index, 1);
+                                }
+                            }
                         });
-                    }
+
+                        return nextRoutes;
+                    });
                 });
+
+                // Dinleyiciyi kaydet (Daha sonra kapatabilmek için)
+                activeListeners.current.push(unsubscribe);
             });
 
-            const newRoutes = Array.from(uniqueRoutesMap.values());
-
-            if (newRoutes.length > 0) {
-                setConqueredRoutes(prevRoutes => {
-                    const existingIds = new Set(prevRoutes.map(r => r.id));
-                    const filteredNewRoutes = newRoutes.filter(r => !existingIds.has(r.id));
-                    return [...prevRoutes, ...filteredNewRoutes];
-                });
-            }
         } catch (error) {
-            console.error("Rotalar çekilirken hata: ", error);
-            // Hata durumunda, tekrar denenebilmesi için seti temizle
-            newGeohashesToLoad.forEach(hash => loadedGeohashes.current.delete(hash));
+            console.error("Rota dinleme hatası: ", error);
         } finally {
             setIsFetchingRoutes(false);
         }
     };
+
+    // Component unmount olduğunda tüm dinleyicileri kapat
+    useEffect(() => {
+        return () => {
+            activeListeners.current.forEach(unsub => unsub());
+            activeListeners.current = [];
+        };
+    }, []);
 
     return {
         conqueredRoutes,
