@@ -36,7 +36,7 @@ export const tr = {
         title: 'Harita',
         startRun: 'KOŞUYA BAŞLA',
         stopSave: 'DURDUR & KAYDET',
-        holdToStop: 'DURDURMAK İÇİN BASILI TUT (2sn)', // [YENİ]
+        holdToStop: 'DURDURMAK İÇİN BASILI TUT (2sn)',
         saving: 'KAYDEDİLİYOR...',
         bgTracking: '📍 Arka plan takibi aktif',
         conquered: 'Bölge Fethedildi!',
@@ -113,14 +113,14 @@ export const tr = {
         items: {
             shield: 'Alan Kalkanı',
             shieldDesc: 'Bölgelerini 24 saat korur',
-            potion: 'x2 Puan İksiri',
-            potionDesc: 'Sonraki koşuda puanı katlar',
-            gold: 'Altın Rota',
-            neon: 'Neon Yeşil',
-            purple: 'Asil Mor',
-            fire: 'Alev Kırmızı',
-            ocean: 'Okyanus Mavisi',
-            pink: 'Şeker Pembe'
+            potion: 'x2 Score Potion',
+            potionDesc: 'Doubles score for next run',
+            gold: 'Gold Route',
+            neon: 'Neon Green',
+            purple: 'Noble Purple',
+            fire: 'Fire Red',
+            ocean: 'Ocean Blue',
+            pink: 'Candy Pink'
         }
     },
     leaderboard: {
@@ -147,7 +147,8 @@ export const tr = {
         conquer: 'Toplam {{target}} bölge fethet'
     },
     routeHistory: {
-        title: 'Run History',
+        title: 'Geçmiş Koşular',
+        details: 'Rota Detayı', // [YENİ] Eklendi
         empty: 'Henüz hiç koşu yapmadın.',
         emptySub: 'İlk rotanı kaydetmek için Harita sekmesine git!',
         km: 'km',
@@ -204,7 +205,7 @@ export const en = {
         title: 'Map',
         startRun: 'START RUN',
         stopSave: 'STOP & SAVE',
-        holdToStop: 'HOLD TO STOP (2s)', // [YENİ]
+        holdToStop: 'HOLD TO STOP (2s)',
         saving: 'SAVING...',
         bgTracking: '📍 Background tracking active',
         conquered: 'Region Conquered!',
@@ -316,6 +317,7 @@ export const en = {
     },
     routeHistory: {
         title: 'Run History',
+        details: 'Route Detail', // [YENİ]
         empty: 'You haven\'t run yet.',
         emptySub: 'Go to the Map tab to save your first route!',
         km: 'km',
