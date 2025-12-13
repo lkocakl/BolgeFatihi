@@ -11,7 +11,7 @@ import { AuthProvider } from './AuthContext';
 import { useUserStore } from './store/useUserStore';
 import { useSocialStore } from './store/useSocialStore';
 import { AlertProvider } from './AlertContext';
-import { ToastProvider } from './ToastContext'; // [YENİ]
+import { ToastProvider } from './ToastContext';
 import { ThemeProvider, useTheme } from './ThemeContext';
 import ErrorBoundary from './ErrorBoundary';
 import './i18n';
@@ -28,6 +28,7 @@ import SocialScreen from './SocialScreen';
 import SocialSearchScreen from './SocialSearchScreen';
 import ChatScreen from './ChatScreen';
 import AchievementsScreen from './AchievementsScreen';
+import RouteDetailScreen from './RouteDetailScreen';
 
 import { usePushNotifications } from './hooks/usePushNotifications';
 import { useTranslation } from 'react-i18next';
@@ -109,6 +110,15 @@ const AppNavigator = () => {
         <RootStack.Screen name="ChatScreen" component={ChatScreen} options={{ headerShown: false }} />
         <RootStack.Screen name="UserProfileScreen" component={UserProfileScreen} options={{ headerTitle: 'Profil', headerShown: true }} />
         <RootStack.Screen name="Achievements" component={AchievementsScreen} options={{ headerTitle: 'Başarımlar', headerShown: true }} />
+        <RootStack.Screen
+          name="RouteDetail"
+          component={RouteDetailScreen}
+          options={{
+            headerShown: true,
+            headerTitle: t('routeHistory.details') || 'Rota Detayı',
+            headerBackTitle: ''
+          }}
+        />
         <RootStack.Screen name="RouteHistory" component={RouteHistoryScreen} options={{ headerTitle: 'Geçmiş', headerShown: true }} />
       </RootStack.Navigator>
     </NavigationContainer>
@@ -120,13 +130,14 @@ const App = () => {
     <SafeAreaProvider>
       <ErrorBoundary>
         <ThemeProvider>
-          <AuthProvider>
-            <AlertProvider>
-              <ToastProvider>
+          {/* [DEĞİŞİKLİK] ToastProvider, AuthProvider'ın dışına alındı */}
+          <ToastProvider>
+            <AuthProvider>
+              <AlertProvider>
                 <AppNavigator />
-              </ToastProvider>
-            </AlertProvider>
-          </AuthProvider>
+              </AlertProvider>
+            </AuthProvider>
+          </ToastProvider>
         </ThemeProvider>
       </ErrorBoundary>
     </SafeAreaProvider>

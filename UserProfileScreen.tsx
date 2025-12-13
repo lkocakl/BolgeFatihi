@@ -111,7 +111,8 @@ const UserProfileScreen = ({ route, navigation }: any) => {
                 sendPushNotification(
                     profileData.expoPushToken,
                     "Yeni Arkadaş İsteği! 👥",
-                    `${currentUserProfile.username} seni arkadaş olarak eklemek istiyor.`
+                    `${currentUserProfile.username} seni arkadaş olarak eklemek istiyor.`,
+                    { type: 'request' }
                 );
             }
 

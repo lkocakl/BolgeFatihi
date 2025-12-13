@@ -1,5 +1,6 @@
 import { registerRootComponent } from 'expo';
 import { LogBox } from 'react-native';
+import './backgroundLocationTask';
 
 // [YENİ] Bilinen ve zararsız offline hatalarını gizle
 LogBox.ignoreLogs([

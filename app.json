@@ -2,7 +2,7 @@
   "expo": {
     "name": "BolgeFatihi",
     "slug": "bolgefatihi",
-    "version": "1.0.0",
+    "version": "1.0.4",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -20,7 +20,8 @@
       "infoPlist": {
         "UIBackgroundModes": [
           "location",
-          "fetch"
+          "fetch",
+          "remote-notification"
         ],
         "NSLocationAlwaysAndWhenInUseUsageDescription": "Uygulama kapalıyken bile koşu rotanızı kaydedebilmek için konum iznine ihtiyaç duyar.",
         "NSLocationAlwaysUsageDescription": "Arka planda koşu takibi için konum izni gereklidir.",
@@ -28,35 +29,46 @@
       }
     },
     "android": {
+      "versionCode": 4,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"
       },
       "package": "com.kocak.BolgeFatihi",
+      "googleServicesFile": "./google-services.json",
       "permissions": [
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION",
         "ACCESS_BACKGROUND_LOCATION",
         "FOREGROUND_SERVICE",
-        "FOREGROUND_SERVICE_LOCATION"
+        "FOREGROUND_SERVICE_LOCATION",
+        "RECEIVE_BOOT_COMPLETED",
+        "WAKE_LOCK",
+        "POST_NOTIFICATIONS",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION"
       ]
     },
-    "web": {
-      "favicon": "./assets/favicon.png"
-    },
-    "plugins": [
-      [
-        "expo-location",
-        {
-          "locationAlwaysAndWhenInUsePermission": "Uygulamanın arka planda koşu takibi yapabilmesi için 'Her Zaman İzin Ver' seçeneğini seçmelisiniz."
+    "config": {
+      "googleMaps": {
+        "apiKey": "AIzaSyAAj2g-xgDuBgey16BS9jpsCa-mOA_JEpo",
+        "web": {
+          "favicon": "./assets/favicon.png"
+        },
+        "plugins": [
+          [
+            "expo-location",
+            {
+              "locationAlwaysAndWhenInUsePermission": "Uygulamanın arka planda koşu takibi yapabilmesi için 'Her Zaman İzin Ver' seçeneğini seçmelisiniz."
+            }
+          ],
+          "expo-font",
+          "expo-notifications"
+        ],
+        "extra": {
+          "eas": {
+            "projectId": "50024037-5e73-4007-8192-167856d570b8"
+          }
         }
-      ],
-      "expo-font"
-    ],
-    "extra": {
-      "eas": {
-        "projectId": "1c552033-9092-4f32-8433-294709d73909"
       }
     }
-  }
-}

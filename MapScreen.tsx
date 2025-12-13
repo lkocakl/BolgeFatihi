@@ -21,7 +21,7 @@ import { geohashForLocation } from 'geofire-common';
 import LocationPermissionModal from './components/LocationPermissionModal';
 import * as Location from 'expo-location';
 import {
-    calculateRouteDistance, Coordinate, sendPushNotification, getLocalISOString, shareImage, calculateDistance, checkDeviceSecurity
+    calculateRouteDistance, Coordinate, shareImage, calculateDistance, checkDeviceSecurity
 } from './utils';
 import { useRouteTracker } from './hooks/useRouteTracker';
 import { useRouteFetcher, ConqueredRoute } from './hooks/useRouteFetcher';
@@ -29,9 +29,9 @@ import { useOfflineRoutes } from './hooks/useOfflineRoutes';
 import MapOverlay from './components/MapOverlay';
 import TrackingControls from './components/TrackingControls';
 import { useAlert } from './AlertContext';
+import { useToast } from './ToastContext'; // [YENİ]
 import { COLORS, SHADOWS, FONT_SIZES, SPACING } from './constants/theme';
 import { useTheme } from './ThemeContext';
-import { generateDailyQuests, updateQuestProgress } from './QuestSystem';
 import { useTranslation } from 'react-i18next';
 import { LinearGradient } from 'expo-linear-gradient';
 
@@ -201,7 +201,6 @@ const OfflineIndicator = ({ isOnline, isSyncing, pendingCount }: { isOnline: boo
     );
 };
 
-// --- HARİTA STİLİ ---
 const DARK_MAP_STYLE = [
     { "elementType": "geometry", "stylers": [{ "color": "#242f3e" }] },
     { "elementType": "labels.text.fill", "stylers": [{ "color": "#746855" }] },
@@ -228,6 +227,7 @@ const MapScreen = () => {
     const navigation = useNavigation();
     const userId = user?.uid || "";
     const { showAlert } = useAlert();
+    const { showToast } = useToast(); // [YENİ]
     const { colors, isDark } = useTheme();
     const { t } = useTranslation();
 
@@ -256,6 +256,9 @@ const MapScreen = () => {
     // Kümeleme durumu
     const [shouldCluster, setShouldCluster] = useState(false);
 
+    // [YENİ] Gasp Bildirimi Kontrolü (Ref ile takip et ki sonsuz döngü olmasın)
+    const prevRoutesRef = useRef<ConqueredRoute[]>([]);
+
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const scaleAnim = useRef(new Animated.Value(0.5)).current;
 
@@ -265,6 +268,32 @@ const MapScreen = () => {
     const handleRoutePressCallback = useCallback((route: ConqueredRoute) => {
         setSelectedRoute(route);
     }, []);
+
+    // [YENİ] Gasp Algılama Mantığı
+    useEffect(() => {
+        if (conqueredRoutes.length > 0 && prevRoutesRef.current.length > 0) {
+            // Önceki listede benim olan ama yeni listede benim olmayan (gasp edilmiş) rotaları bul
+            const lostRoutes = prevRoutesRef.current.filter(prevRoute => {
+                // Önceden benimdi
+                const wasMine = prevRoute.ownerId === userId;
+
+                // Şimdi kimin?
+                const currentVersion = conqueredRoutes.find(r => r.id === prevRoute.id);
+                const isMineNow = currentVersion?.ownerId === userId;
+
+                // Benimdi ama artık benim değilse -> Gasp Edildi!
+                return wasMine && !isMineNow && currentVersion;
+            });
+
+            if (lostRoutes.length > 0) {
+                const thiefName = conqueredRoutes.find(r => r.id === lostRoutes[0].id)?.ownerName || "Biri";
+                showToast(`⚠️ DİKKAT: ${thiefName} bölgeni gasp etti!`, 'warning');
+                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+            }
+        }
+        // Mevcut rotaları kaydet
+        prevRoutesRef.current = conqueredRoutes;
+    }, [conqueredRoutes, userId]);
 
     useEffect(() => {
         if (errorMsg) {
@@ -295,7 +324,6 @@ const MapScreen = () => {
         doSync();
     }, [isOnline]);
 
-    // [DÜZELTME] Aktif Renk Dinleme - Offline Korumalı
     useEffect(() => {
         if (!userId) return;
         const userDocRef = doc(db, "users", userId);
@@ -305,7 +333,6 @@ const MapScreen = () => {
                 if (data.inventory?.activeColor) setActiveColor(data.inventory.activeColor);
             }
         }, (error) => {
-            // Offline hata koruması
             console.log("Aktif renk dinlenemedi (Offline):", error.message);
         });
         return () => unsubscribe();
@@ -356,7 +383,7 @@ const MapScreen = () => {
         }
 
         if (Platform.OS === 'android') {
-            // Pil uyarısı burada
+
         }
 
         try {

@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useLayoutEffect, useCallback } from 'react';
-import { View, Text, FlatList, StyleSheet, ActivityIndicator, RefreshControl } from 'react-native';
+import { View, Text, FlatList, StyleSheet, ActivityIndicator, RefreshControl, TouchableOpacity } from 'react-native';
 import { collection, query, where, orderBy, getDocs, Timestamp, limit, startAfter, QueryDocumentSnapshot } from 'firebase/firestore';
 import { db } from './firebaseConfig';
 import { useAuth } from './AuthContext';
@@ -16,9 +16,13 @@ interface RouteHistoryItem {
   baseScore: number;
   claimedAt: Timestamp;
   gaspScore?: number;
+  // Detay sayfası için gerekli olabilecek diğer alanlar (coords vb.) firestore'dan geliyor
+  coords?: any[];
+  ownerName?: string;
+  verified?: boolean;
 }
 
-const PAGE_LIMIT = 15; // Sayfa başı kayıt sayısı
+const PAGE_LIMIT = 15;
 
 const RouteHistoryScreen = () => {
   const { user } = useAuth();
@@ -42,7 +46,6 @@ const RouteHistoryScreen = () => {
   const fetchRoutes = async (isLoadMore = false) => {
     if (!user) return;
     if (isLoadMore && !hasMore) return;
-    // [EKLEME] Aynı anda birden fazla yükleme yapılmasını engelle
     if (loadingMore) return;
 
     if (isLoadMore) {
@@ -85,7 +88,6 @@ const RouteHistoryScreen = () => {
         setLastVisible(snapshot.docs[snapshot.docs.length - 1]);
 
         if (isLoadMore) {
-          // [DÜZELTME] Zaten listede olanları filtrele (Duplicate Key Hatasını Çözer)
           setRoutes(prev => {
             const existingIds = new Set(prev.map(item => item.id));
             const uniqueNewRoutes = fetchedRoutes.filter(item => !existingIds.has(item.id));
@@ -118,15 +120,12 @@ const RouteHistoryScreen = () => {
     setRefreshing(true);
     setHasMore(true);
     setLastVisible(null);
-    // State sıfırlamadan fetchRoutes çağırıyoruz, 
-    // fetchRoutes içinde isLoadMore=false olduğu için setRoutes ile liste yenilenecek
     fetchRoutes(false);
   }, []);
 
   const formatDate = (timestamp: Timestamp) => {
     if (!timestamp) return '';
     const locale = i18n.language === 'tr' ? 'tr-TR' : 'en-US';
-    // Timestamp kontrolü (Bazen null gelebilir)
     if (!timestamp.toDate) return '';
     return timestamp.toDate().toLocaleDateString(locale, {
       day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit'
@@ -140,43 +139,54 @@ const RouteHistoryScreen = () => {
   };
 
   const renderItem = ({ item }: { item: RouteHistoryItem }) => (
-    <View style={[styles.card, { backgroundColor: colors.surface }]}>
-      <View style={styles.cardHeader}>
-        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-          <MaterialCommunityIcons name="calendar-clock" size={18} color={colors.textSecondary} style={{ marginRight: 5 }} />
-          <Text style={[styles.dateText, { color: colors.textSecondary }]}>{formatDate(item.claimedAt)}</Text>
+    // [GÜNCELLEME] Tıklanabilir hale getirildi ve Detay sayfasına yönlendirildi
+    <TouchableOpacity
+      activeOpacity={0.7}
+      onPress={() => (navigation as any).navigate('RouteDetail', { routeData: item })}
+    >
+      <View style={[styles.card, { backgroundColor: colors.surface }]}>
+        <View style={styles.cardHeader}>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <MaterialCommunityIcons name="calendar-clock" size={18} color={colors.textSecondary} style={{ marginRight: 5 }} />
+            <Text style={[styles.dateText, { color: colors.textSecondary }]}>{formatDate(item.claimedAt)}</Text>
+          </View>
+          <View style={[styles.scoreBadge, { backgroundColor: isDark ? '#333' : '#FFF8E1', borderColor: isDark ? '#555' : '#FFECB3' }]}>
+            <Text style={styles.scoreText}>+{item.baseScore + (item.gaspScore || 0)} {t('social.score')}</Text>
+          </View>
         </View>
-        <View style={[styles.scoreBadge, { backgroundColor: isDark ? '#333' : '#FFF8E1', borderColor: isDark ? '#555' : '#FFECB3' }]}>
-          <Text style={styles.scoreText}>+{item.baseScore + (item.gaspScore || 0)} {t('social.score')}</Text>
+
+        <View style={[styles.divider, { backgroundColor: colors.border }]} />
+
+        <View style={styles.statsRow}>
+          <View style={styles.statItem}>
+            <MaterialCommunityIcons name="map-marker-distance" size={24} color={colors.primary} />
+            <Text style={[styles.statValue, { color: colors.text }]}>{item.distanceKm.toFixed(2)}</Text>
+            <Text style={[styles.statLabel, { color: colors.textSecondary }]}>{t('routeHistory.km')}</Text>
+          </View>
+
+          <View style={[styles.verticalLine, { backgroundColor: colors.border }]} />
+
+          <View style={styles.statItem}>
+            <MaterialCommunityIcons name="timer-outline" size={24} color={colors.secondary} />
+            <Text style={[styles.statValue, { color: colors.text }]}>{formatDuration(item.durationSeconds)}</Text>
+            <Text style={[styles.statLabel, { color: colors.textSecondary }]}>{t('routeHistory.time')}</Text>
+          </View>
+
+          <View style={[styles.verticalLine, { backgroundColor: colors.border }]} />
+
+          <View style={styles.statItem}>
+            <MaterialCommunityIcons name="fire" size={24} color="#FF5722" />
+            <Text style={[styles.statValue, { color: colors.text }]}>{(item.distanceKm * 60).toFixed(0)}</Text>
+            <Text style={[styles.statLabel, { color: colors.textSecondary }]}>{t('routeHistory.cal')}</Text>
+          </View>
+        </View>
+
+        {/* Detay İkonu */}
+        <View style={{ position: 'absolute', right: 10, bottom: 10 }}>
+          <MaterialCommunityIcons name="chevron-right" size={20} color={colors.textSecondary} />
         </View>
       </View>
-
-      <View style={[styles.divider, { backgroundColor: colors.border }]} />
-
-      <View style={styles.statsRow}>
-        <View style={styles.statItem}>
-          <MaterialCommunityIcons name="map-marker-distance" size={24} color={colors.primary} />
-          <Text style={[styles.statValue, { color: colors.text }]}>{item.distanceKm.toFixed(2)}</Text>
-          <Text style={[styles.statLabel, { color: colors.textSecondary }]}>{t('routeHistory.km')}</Text>
-        </View>
-
-        <View style={[styles.verticalLine, { backgroundColor: colors.border }]} />
-
-        <View style={styles.statItem}>
-          <MaterialCommunityIcons name="timer-outline" size={24} color={colors.secondary} />
-          <Text style={[styles.statValue, { color: colors.text }]}>{formatDuration(item.durationSeconds)}</Text>
-          <Text style={[styles.statLabel, { color: colors.textSecondary }]}>{t('routeHistory.time')}</Text>
-        </View>
-
-        <View style={[styles.verticalLine, { backgroundColor: colors.border }]} />
-
-        <View style={styles.statItem}>
-          <MaterialCommunityIcons name="fire" size={24} color="#FF5722" />
-          <Text style={[styles.statValue, { color: colors.text }]}>{(item.distanceKm * 60).toFixed(0)}</Text>
-          <Text style={[styles.statLabel, { color: colors.textSecondary }]}>{t('routeHistory.cal')}</Text>
-        </View>
-      </View>
-    </View>
+    </TouchableOpacity>
   );
 
   const renderFooter = () => {
